@@ -380,6 +380,48 @@ describe("handleTtsCommands status fallback reporting", () => {
     expect(sessionEntry.lastTtsReadLatestAt).toBeGreaterThanOrEqual(beforeTtsRead);
   });
 
+  it("reads delivery-mirrored assistant replies for latest playback", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tts-mirror-latest-"));
+    const sessionFile = path.join(tempDir, "session.jsonl");
+    fs.writeFileSync(
+      sessionFile,
+      [
+        JSON.stringify({ type: "session", id: "s1" }),
+        JSON.stringify({
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "openclaw",
+            model: "delivery-mirror",
+            content: [{ type: "text", text: "Telegram mirror reply" }],
+          },
+        }),
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    ttsMocks.textToSpeech.mockResolvedValue({
+      success: true,
+      audioPath: "/tmp/mirror-latest.ogg",
+      provider: PRIMARY_TTS_PROVIDER,
+      voiceCompatible: true,
+    });
+    const sessionEntry: SessionEntry = { sessionId: "s1", updatedAt: 1, sessionFile };
+    const sessionStore = { "session-key": sessionEntry };
+
+    const result = await handleTtsCommands(
+      buildTtsParams("/tts latest", {}, undefined, { sessionEntry, sessionStore }),
+      true,
+    );
+
+    const reply = expectReply(result);
+    expect(reply.mediaUrl).toBe("/tmp/mirror-latest.ogg");
+    expect(reply.spokenText).toBe("Telegram mirror reply");
+    const speechCall = lastMockCall(ttsMocks.textToSpeech, "textToSpeech")[0] as {
+      text?: string;
+    };
+    expect(speechCall.text).toBe("Telegram mirror reply");
+  });
+
   it("accepts exact readback aliases for the latest assistant reply", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tts-alias-"));
     const sessionFile = path.join(tempDir, "session.jsonl");

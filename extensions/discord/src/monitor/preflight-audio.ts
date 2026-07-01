@@ -80,8 +80,7 @@ export async function resolveDiscordPreflightAudioMentionContext(params: {
   const needsPreflightTranscription =
     hasAudioAttachment &&
     // `baseText` includes media placeholders; gate on typed text only.
-    !hasTypedText &&
-    (params.isDirectMessage || (params.shouldRequireMention && params.mentionRegexes.length > 0));
+    !hasTypedText;
 
   let transcript: string | undefined;
   if (needsPreflightTranscription) {

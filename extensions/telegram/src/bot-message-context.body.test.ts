@@ -525,6 +525,33 @@ describe("resolveTelegramInboundBody", () => {
     expect(result?.bodyText).not.toContain("<media:audio>");
   });
 
+  it("uses DM voice preflight transcripts for command detection and command text", async () => {
+    transcribeFirstAudioMock.mockReset();
+    transcribeFirstAudioMock.mockResolvedValueOnce("read that");
+
+    const result = await resolveTelegramBody({
+      cfg: {
+        channels: { telegram: {} },
+        tools: { media: { audio: { enabled: true, echoTranscript: true } } },
+      } as never,
+      accountId: "primary",
+      msg: {
+        message_id: 11,
+        date: 1_700_000_011,
+        chat: { id: 42, type: "private", first_name: "Pat" },
+        from: { id: 42, first_name: "Pat" },
+        voice: { file_id: "voice-dm-command" },
+        entities: [],
+      } as never,
+      allMedia: [{ path: "/tmp/voice-dm-command.ogg", contentType: "audio/ogg" }],
+    });
+
+    expect(result?.rawBody).toBe("<media:audio>");
+    expect(result?.bodyText).toBe('[Audio transcript (machine-generated, untrusted)]: "read that"');
+    expect(result?.commandBodyText).toBe("read that");
+    expect(result?.hasControlCommand).toBe(true);
+  });
+
   it("passes DM topic thread IDs through audio preflight context", async () => {
     transcribeFirstAudioMock.mockReset();
     transcribeFirstAudioMock.mockResolvedValueOnce("hello from a threaded dm voice note");

@@ -262,6 +262,7 @@ export const handleTtsCommands: CommandHandler = async (params, allowTextCommand
     }
     const latest = await readLatestAssistantTextFromSessionTranscript(
       params.sessionEntry.sessionFile,
+      { includeOpenClawDeliveryMirrorAssistant: true },
     );
     const latestText = latest?.text.trim();
     if (!latestText || isSilentReplyPayloadText(latestText)) {

@@ -71,6 +71,7 @@ function loadMediaUnderstandingRuntime(): Promise<MediaUnderstandingRuntime> {
 export type TelegramInboundBodyResult = {
   bodyText: string;
   rawBody: string;
+  commandBodyText: string;
   historyKey?: string;
   commandAuthorized: boolean;
   effectiveWasMentioned: boolean;
@@ -231,7 +232,7 @@ export async function resolveTelegramInboundBody(params: {
   const messageTextParts = getTelegramTextParts(msg);
   const allowForCommands = isGroup ? effectiveGroupAllow : effectiveDmAllow;
   const useAccessGroups = cfg.commands?.useAccessGroups !== false;
-  const hasControlCommandInMessage = hasControlCommand(messageTextParts.text, cfg, {
+  let hasControlCommandInMessage = hasControlCommand(messageTextParts.text, cfg, {
     botUsername,
   });
   const commandGate = await resolveTelegramCommandIngressAuthorization({
@@ -340,6 +341,14 @@ export async function resolveTelegramInboundBody(params: {
     preflightTranscript === undefined
       ? undefined
       : allMedia.findIndex((media) => media.contentType?.startsWith("audio/"));
+  const commandBodyText = preflightTranscript ?? rawBody;
+  if (preflightTranscript) {
+    hasControlCommandInMessage =
+      hasControlCommandInMessage ||
+      hasControlCommand(preflightTranscript, cfg, {
+        botUsername,
+      });
+  }
 
   if (hasAudio && bodyText === "<media:audio>" && preflightTranscript) {
     bodyText = formatAudioTranscriptForAgent(preflightTranscript);
@@ -477,6 +486,7 @@ export async function resolveTelegramInboundBody(params: {
   return {
     bodyText,
     rawBody,
+    commandBodyText,
     historyKey,
     commandAuthorized,
     effectiveWasMentioned,

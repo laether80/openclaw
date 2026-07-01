@@ -50,6 +50,74 @@ describe("resolveDiscordPreflightAudioMentionContext", () => {
     });
   });
 
+  it("preflights mention-gated guild audio even without mention regexes", async () => {
+    transcribeFirstAudioMock.mockResolvedValue("read that");
+
+    const result = await resolveDiscordPreflightAudioMentionContext({
+      message: {
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/voice.ogg",
+            content_type: "audio/ogg",
+            filename: "voice.ogg",
+          },
+        ],
+      },
+      isDirectMessage: false,
+      shouldRequireMention: true,
+      mentionRegexes: [],
+      cfg,
+    });
+
+    expect(transcribeFirstAudioMock).toHaveBeenCalledWith({
+      ctx: {
+        MediaUrls: ["https://cdn.discordapp.com/attachments/voice.ogg"],
+        MediaTypes: ["audio/ogg"],
+      },
+      cfg,
+      agentDir: undefined,
+    });
+    expect(result).toEqual({
+      hasAudioAttachment: true,
+      hasTypedText: false,
+      transcript: "read that",
+    });
+  });
+
+  it("preflights open guild audio so spoken control commands can be intercepted", async () => {
+    transcribeFirstAudioMock.mockResolvedValue("read that");
+
+    const result = await resolveDiscordPreflightAudioMentionContext({
+      message: {
+        attachments: [
+          {
+            url: "https://cdn.discordapp.com/attachments/read-that.ogg",
+            content_type: "audio/ogg",
+            filename: "read-that.ogg",
+          },
+        ],
+      },
+      isDirectMessage: false,
+      shouldRequireMention: false,
+      mentionRegexes: [],
+      cfg,
+    });
+
+    expect(transcribeFirstAudioMock).toHaveBeenCalledWith({
+      ctx: {
+        MediaUrls: ["https://cdn.discordapp.com/attachments/read-that.ogg"],
+        MediaTypes: ["audio/ogg"],
+      },
+      cfg,
+      agentDir: undefined,
+    });
+    expect(result).toEqual({
+      hasAudioAttachment: true,
+      hasTypedText: false,
+      transcript: "read that",
+    });
+  });
+
   it("preflights audio by filename when Discord omits content type", async () => {
     transcribeFirstAudioMock.mockResolvedValue("filename transcript");
 

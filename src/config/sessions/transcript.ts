@@ -75,7 +75,10 @@ export { resolveSessionTranscriptFile } from "./transcript-file-resolve.js";
 
 function parseAssistantTranscriptText(
   line: string,
-  options?: { excludeTranscriptOnlyOpenClawAssistant?: boolean },
+  options?: {
+    excludeTranscriptOnlyOpenClawAssistant?: boolean;
+    includeOpenClawDeliveryMirrorAssistant?: boolean;
+  },
 ): AssistantTranscriptText | undefined {
   const parsed = JSON.parse(line) as {
     id?: unknown;
@@ -89,6 +92,10 @@ function parseAssistantTranscriptText(
   }
   if (
     options?.excludeTranscriptOnlyOpenClawAssistant &&
+    !(
+      options.includeOpenClawDeliveryMirrorAssistant &&
+      isOpenClawDeliveryMirrorAssistantMessage(message)
+    ) &&
     isTranscriptOnlyOpenClawAssistantMessage(message)
   ) {
     return undefined;
@@ -113,8 +120,16 @@ function isTranscriptOnlyOpenClawAssistantMessage(message: {
   return isTranscriptOnlyOpenClawAssistantModel(message.provider, message.model);
 }
 
+function isOpenClawDeliveryMirrorAssistantMessage(message: {
+  provider?: unknown;
+  model?: unknown;
+}): boolean {
+  return message.provider === "openclaw" && message.model === "delivery-mirror";
+}
+
 export async function readLatestAssistantTextFromSessionTranscript(
   sessionFile: string | undefined,
+  options?: { includeOpenClawDeliveryMirrorAssistant?: boolean },
 ): Promise<LatestAssistantTranscriptText | undefined> {
   if (!sessionFile?.trim()) {
     return undefined;
@@ -124,6 +139,8 @@ export async function readLatestAssistantTextFromSessionTranscript(
     try {
       const assistantText = parseAssistantTranscriptText(line, {
         excludeTranscriptOnlyOpenClawAssistant: true,
+        includeOpenClawDeliveryMirrorAssistant:
+          options?.includeOpenClawDeliveryMirrorAssistant === true,
       });
       if (assistantText) {
         return assistantText;

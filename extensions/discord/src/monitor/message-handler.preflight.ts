@@ -603,7 +603,8 @@ export async function preflightDiscordMessage(
     cfg: params.cfg,
     surface: "discord",
   });
-  const hasControlCommandInMessage = hasControlCommand(baseText, params.cfg);
+  const hasControlCommandInMessage =
+    hasControlCommand(baseText, params.cfg) || hasControlCommand(preflightTranscript, params.cfg);
   const hasAbortRequest = isAbortRequestText(baseText);
 
   if (!isDirectMessage) {

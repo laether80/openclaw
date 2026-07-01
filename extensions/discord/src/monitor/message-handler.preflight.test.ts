@@ -2067,6 +2067,121 @@ describe("preflightDiscordMessage", () => {
     expect(preflight.preflightAudioTranscript).toBe("hey openclaw");
   });
 
+  it("allows owner spoken TTS aliases through mention-gated guild audio without mention regexes", async () => {
+    transcribeFirstAudioMock.mockResolvedValue("read that");
+
+    const channelId = "channel-audio-read-that";
+    const guildId = "guild-audio-read-that";
+    const client = createGuildTextClient(channelId);
+
+    const message = createDiscordMessage({
+      id: "m-audio-read-that",
+      channelId,
+      content: "",
+      attachments: [
+        {
+          id: "att-1",
+          url: "https://cdn.discordapp.com/attachments/read-that.ogg",
+          content_type: "audio/ogg",
+          filename: "read-that.ogg",
+        },
+      ],
+      author: {
+        id: "user-1",
+        bot: false,
+        username: "Alice",
+      },
+    });
+
+    const result = await preflightDiscordMessage({
+      ...createPreflightArgs({
+        cfg: DEFAULT_PREFLIGHT_CFG,
+        discordConfig: {} as DiscordConfig,
+        data: createGuildEvent({
+          channelId,
+          guildId,
+          author: message.author,
+          message,
+        }),
+        client,
+      }),
+      allowFrom: ["discord:user-1"],
+      guildEntries: {
+        [guildId]: {
+          channels: {
+            [channelId]: {
+              enabled: true,
+              requireMention: true,
+            },
+          },
+        },
+      },
+    });
+
+    expect(transcribeFirstAudioMock).toHaveBeenCalledTimes(1);
+    const preflight = expectPreflightResult(result);
+    expect(preflight.hasControlCommand).toBe(true);
+    expect(preflight.shouldBypassMention).toBe(true);
+    expect(preflight.preflightAudioTranscript).toBe("read that");
+  });
+
+  it("allows owner spoken TTS aliases through open guild audio", async () => {
+    transcribeFirstAudioMock.mockResolvedValue("read that");
+
+    const channelId = "channel-open-audio-read-that";
+    const guildId = "guild-open-audio-read-that";
+    const client = createGuildTextClient(channelId);
+
+    const message = createDiscordMessage({
+      id: "m-open-audio-read-that",
+      channelId,
+      content: "",
+      attachments: [
+        {
+          id: "att-1",
+          url: "https://cdn.discordapp.com/attachments/read-that.ogg",
+          content_type: "audio/ogg",
+          filename: "read-that.ogg",
+        },
+      ],
+      author: {
+        id: "user-1",
+        bot: false,
+        username: "Alice",
+      },
+    });
+
+    const result = await preflightDiscordMessage({
+      ...createPreflightArgs({
+        cfg: DEFAULT_PREFLIGHT_CFG,
+        discordConfig: {} as DiscordConfig,
+        data: createGuildEvent({
+          channelId,
+          guildId,
+          author: message.author,
+          message,
+        }),
+        client,
+      }),
+      allowFrom: ["discord:user-1"],
+      guildEntries: {
+        [guildId]: {
+          channels: {
+            [channelId]: {
+              enabled: true,
+              requireMention: false,
+            },
+          },
+        },
+      },
+    });
+
+    expect(transcribeFirstAudioMock).toHaveBeenCalledTimes(1);
+    const preflight = expectPreflightResult(result);
+    expect(preflight.hasControlCommand).toBe(true);
+    expect(preflight.preflightAudioTranscript).toBe("read that");
+  });
+
   it("does not transcribe guild audio from unauthorized members", async () => {
     const channelId = "channel-audio-unauthorized-1";
     const guildId = "guild-audio-unauthorized-1";

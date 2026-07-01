@@ -526,6 +526,7 @@ export const buildTelegramMessageContext = async ({
     route,
     rawBody: bodyResult.rawBody,
     bodyText: bodyResult.bodyText,
+    commandBodyText: bodyResult.commandBodyText,
     historyKey: bodyResult.historyKey ?? "",
     historyLimit,
     groupHistories,

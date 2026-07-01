@@ -610,6 +610,27 @@ describe("appendAssistantMessageToSessionTranscript", () => {
     expect(latestAssistantText).toBeUndefined();
   });
 
+  it("can include delivery mirrors for user-facing latest readback", async () => {
+    writeTranscriptStore();
+
+    const mirrorResult = await appendAssistantMessageToSessionTranscript({
+      sessionKey,
+      text: "Readback delivery mirror",
+      storePath: fixture.storePath(),
+    });
+    expect(mirrorResult.ok).toBe(true);
+    if (!mirrorResult.ok) {
+      return;
+    }
+
+    const latestAssistantText = await readLatestAssistantTextFromSessionTranscript(
+      mirrorResult.sessionFile,
+      { includeOpenClawDeliveryMirrorAssistant: true },
+    );
+    expect(latestAssistantText?.id).toBe(mirrorResult.messageId);
+    expect(latestAssistantText?.text).toBe("Readback delivery mirror");
+  });
+
   it("keeps transcript-only OpenClaw assistant entries available to the tail reader", async () => {
     writeTranscriptStore();
 

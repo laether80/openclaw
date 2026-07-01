@@ -185,6 +185,7 @@ export async function buildTelegramInboundContextPayload(params: {
   route: ResolvedAgentRoute;
   rawBody: string;
   bodyText: string;
+  commandBodyText?: string;
   historyKey?: string;
   historyLimit: number;
   groupHistories: Map<string, HistoryEntry[]>;
@@ -236,6 +237,7 @@ export async function buildTelegramInboundContextPayload(params: {
     route,
     rawBody,
     bodyText,
+    commandBodyText,
     historyKey,
     historyLimit,
     groupHistories,
@@ -425,7 +427,7 @@ export async function buildTelegramInboundContextPayload(params: {
     groupConfig,
     topicConfig,
   });
-  const commandBody = normalizeCommandBody(rawBody, {
+  const commandBody = normalizeCommandBody(commandBodyText ?? rawBody, {
     botUsername: normalizeOptionalLowercaseString(primaryCtx.me?.username),
   });
   const inboundHistory =
