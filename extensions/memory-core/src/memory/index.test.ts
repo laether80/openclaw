@@ -2234,6 +2234,60 @@ describe("memory index", () => {
     }
   });
 
+  it("prefers profile facts over timestamped session notes for durable recall", async () => {
+    try {
+      const manager = await getFtsSessionManager({
+        stateDirName: ".state-durable-fact-ranking",
+      });
+      if (!manager) {
+        return;
+      }
+
+      await fs.mkdir(path.join(memoryDir, "profile"), { recursive: true });
+      await fs.writeFile(
+        path.join(memoryDir, "profile", "food.md"),
+        [
+          "# Food",
+          "",
+          "- Chobani Greek honey yogurt, blueberries, and crushed walnuts are Lane's standard breakfast.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await fs.writeFile(
+        path.join(memoryDir, "2026-06-11-2143.md"),
+        [
+          "# Session: 2026-06-11 21:43:35 CDT",
+          "",
+          "- **Session Key**: agent:main:telegram:direct:8273804568",
+          "- **Source**: telegram",
+          "",
+          "## Conversation Summary",
+          "",
+          "user: Morrigan, what do I eat for breakfast?",
+          "assistant: Eat something boring, protein-forward, and low-friction.",
+          "assistant: My pick: eggs or Greek yogurt, plus toast or oatmeal, plus water.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      await manager.sync({ reason: "test", force: true });
+      const results = await manager.search(
+        "Morrigan, do you remember what I usually eat for breakfast?",
+        {
+          minScore: 0,
+          maxResults: 5,
+        },
+      );
+
+      expect(results[0]?.path).toContain("memory/profile/food.md");
+      expect(results[0]?.snippet).toContain("Chobani Greek honey yogurt");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("bootstraps an empty index on first search so session transcript hits are available", async () => {
     try {
       const manager = await getFtsSessionManager({

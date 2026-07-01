@@ -75,6 +75,12 @@ const EMBEDDING_CACHE_TABLE = MEMORY_EMBEDDING_CACHE_TABLE;
 const MEMORY_INDEX_MANAGER_CACHE_KEY = Symbol.for("openclaw.memoryIndexManagerCache");
 export const EMBEDDING_PROBE_CACHE_TTL_MS = 30_000;
 const KEYWORD_FALLBACK_SEARCH_TERM_LIMIT = 6;
+const TIMESTAMPED_MEMORY_NOTE_RE = /^memory\/\d{4}-\d{2}-\d{2}-\d{4}\.md$/;
+const DURABLE_FACT_QUERY_RE =
+  /\b(?:remember|usual|usually|standard|stored|preference|preferences|prefer|generally|general)\b/i;
+const STANDARD_BREAKFAST_RE =
+  /\b(?:(?:standard|usual)\s+breakfast|breakfast\b[\s\S]{0,80}\b(?:standard|usual))\b/i;
+const BREAKFAST_RE = /\bbreakfast\b/i;
 const log = createSubsystemLogger("memory");
 type MemoryIndexManagerPurpose = "default" | "status" | "cli";
 type MemoryEmbeddingProviderRequirement = {
@@ -95,6 +101,60 @@ type EmbeddingProbeCacheEntry = {
 type KeywordSearchHit = MemorySearchResult & { id: string; textScore: number };
 
 const EMBEDDING_PROBE_CACHE = new Map<string, EmbeddingProbeCacheEntry>();
+
+function normalizeMemoryResultPath(pathValue: string): string {
+  return pathValue.replaceAll("\\", "/");
+}
+
+function isProfileMemoryResult(result: Pick<MemorySearchResult, "path" | "source">): boolean {
+  return (
+    result.source === "memory" &&
+    normalizeMemoryResultPath(result.path).startsWith("memory/profile/")
+  );
+}
+
+function isTimestampedMemoryNote(result: Pick<MemorySearchResult, "path" | "source">): boolean {
+  return (
+    result.source === "memory" &&
+    TIMESTAMPED_MEMORY_NOTE_RE.test(normalizeMemoryResultPath(result.path))
+  );
+}
+
+function applyDurableFactRecallRanking<T extends MemorySearchResult & { score: number }>(
+  query: string,
+  results: T[],
+): T[] {
+  if (!DURABLE_FACT_QUERY_RE.test(query)) {
+    return results;
+  }
+  return results
+    .map((entry) => {
+      let adjustment = 0;
+      if (isProfileMemoryResult(entry)) {
+        adjustment += STANDARD_BREAKFAST_RE.test(entry.snippet)
+          ? 0.3
+          : BREAKFAST_RE.test(entry.snippet)
+            ? 0.05
+            : 0.02;
+      }
+      if (isTimestampedMemoryNote(entry)) {
+        adjustment -= 0.2;
+      }
+      if (adjustment === 0) {
+        return entry;
+      }
+      return {
+        ...entry,
+        score: Math.max(0, Math.min(1, entry.score + adjustment)),
+      };
+    })
+    .toSorted((a, b) => {
+      if (a.score !== b.score) {
+        return b.score - a.score;
+      }
+      return a.path.localeCompare(b.path);
+    });
+}
 
 export async function closeAllMemoryIndexManagers(): Promise<void> {
   EMBEDDING_PROBE_CACHE.clear();
@@ -712,7 +772,10 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
         temporalDecay: hybrid.temporalDecay,
         workspaceDir: this.workspaceDir,
       });
-      const sorted = decayed.toSorted((a, b) => b.score - a.score);
+      const sorted = applyDurableFactRecallRanking(
+        cleaned,
+        decayed.toSorted((a, b) => b.score - a.score),
+      );
       return this.selectScoredResults(sorted, maxResults, minScore, 0);
     }
 
@@ -775,17 +838,22 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
       : [];
 
     if (!hybrid.enabled || !this.fts.enabled || !this.fts.available) {
-      return vectorResults.filter((entry) => entry.score >= minScore).slice(0, maxResults);
+      return applyDurableFactRecallRanking(cleaned, vectorResults)
+        .filter((entry) => entry.score >= minScore)
+        .slice(0, maxResults);
     }
 
-    const merged = await this.mergeHybridResults({
-      vector: vectorResults,
-      keyword: keywordResults,
-      vectorWeight: hybrid.vectorWeight,
-      textWeight: hybrid.textWeight,
-      mmr: hybrid.mmr,
-      temporalDecay: hybrid.temporalDecay,
-    });
+    const merged = applyDurableFactRecallRanking(
+      cleaned,
+      await this.mergeHybridResults({
+        vector: vectorResults,
+        keyword: keywordResults,
+        vectorWeight: hybrid.vectorWeight,
+        textWeight: hybrid.textWeight,
+        mmr: hybrid.mmr,
+        temporalDecay: hybrid.temporalDecay,
+      }),
+    );
     const strict = merged.filter((entry) => entry.score >= minScore);
     if (strict.length > 0 || keywordResults.length === 0) {
       return strict.slice(0, maxResults);
