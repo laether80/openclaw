@@ -320,6 +320,22 @@ function resolveStepEnv(step, env, platform) {
   };
 }
 
+function hasNativeTypeScriptSupport(params = {}) {
+  return params.nativeTypeScriptSupport ?? process.features?.typescript === true;
+}
+
+function resolveNodeStepArgs(stepArgs, params = {}) {
+  if (
+    stepArgs[0] !== "--experimental-strip-types" ||
+    !stepArgs[1]?.endsWith(".ts") ||
+    hasNativeTypeScriptSupport(params)
+  ) {
+    return stepArgs;
+  }
+  const rootDir = params.rootDir ?? process.cwd();
+  return [path.join(rootDir, "node_modules", "tsx", "dist", "cli.mjs"), ...stepArgs.slice(1)];
+}
+
 export function resolveBuildAllStep(step, params = {}) {
   const platform = params.platform ?? process.platform;
   const env = resolveStepEnv(step, params.env ?? process.env, platform);
@@ -357,7 +373,7 @@ export function resolveBuildAllStep(step, params = {}) {
   }
   return {
     command: params.nodeExecPath ?? nodeBin,
-    args: step.args,
+    args: resolveNodeStepArgs(step.args, params),
     options: {
       stdio: "inherit",
       env,

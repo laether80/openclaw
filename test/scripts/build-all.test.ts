@@ -116,6 +116,45 @@ describe("resolveBuildAllStep", () => {
     });
   });
 
+  it("keeps TypeScript node steps on native strip-types when available", () => {
+    const step = getBuildAllStep("write-cli-startup-metadata");
+
+    const result = resolveBuildAllStep(step, {
+      nodeExecPath: "/custom/node",
+      env: {},
+      nativeTypeScriptSupport: true,
+    });
+
+    expect(result).toEqual({
+      command: "/custom/node",
+      args: ["--experimental-strip-types", "scripts/write-cli-startup-metadata.ts"],
+      options: {
+        stdio: "inherit",
+        env: {},
+      },
+    });
+  });
+
+  it("routes TypeScript node steps through tsx when native strip-types is unavailable", () => {
+    const step = getBuildAllStep("write-cli-startup-metadata");
+
+    const result = resolveBuildAllStep(step, {
+      nodeExecPath: "/custom/node",
+      rootDir: "/repo",
+      env: {},
+      nativeTypeScriptSupport: false,
+    });
+
+    expect(result).toEqual({
+      command: "/custom/node",
+      args: ["/repo/node_modules/tsx/dist/cli.mjs", "scripts/write-cli-startup-metadata.ts"],
+      options: {
+        stdio: "inherit",
+        env: {},
+      },
+    });
+  });
+
   it("can route pnpm script steps through direct node entrypoints", () => {
     const step = getBuildAllStep("plugins:assets:build");
 
@@ -323,6 +362,16 @@ describe("resolveBuildAllSteps", () => {
       "write-cli-startup-metadata",
       "write-cli-compat",
     ]);
+  });
+
+  it("keeps package scripts off direct native TypeScript stripping", () => {
+    const packageJson = JSON.parse(fs.readFileSync("package.json", "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+
+    for (const [name, script] of Object.entries(packageJson.scripts ?? {})) {
+      expect(script, name).not.toContain("node --experimental-strip-types");
+    }
   });
 
   it("skips generated static plugin assets for minimal backend-only profiles", () => {
