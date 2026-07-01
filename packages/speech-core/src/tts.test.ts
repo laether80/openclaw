@@ -1,5 +1,5 @@
 // Speech Core tests cover tts behavior.
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { MAX_TIMER_TIMEOUT_MS } from "openclaw/plugin-sdk/number-runtime";
@@ -31,6 +31,7 @@ const synthesizeMock = vi.hoisted(() =>
 const prepareSynthesisMock = vi.hoisted(() =>
   vi.fn(async (_ctx: SpeechProviderPrepareSynthesisContext) => undefined),
 );
+const execFileMock = vi.hoisted(() => vi.fn());
 
 const listSpeechProvidersMock = vi.hoisted(() => vi.fn());
 const getSpeechProviderMock = vi.hoisted(() => vi.fn());
@@ -59,6 +60,10 @@ const transcodeAudioBufferMock = vi.hoisted(() =>
 
 vi.mock("openclaw/plugin-sdk/media-runtime", () => ({
   transcodeAudioBuffer: transcodeAudioBufferMock,
+}));
+
+vi.mock("node:child_process", () => ({
+  execFile: execFileMock,
 }));
 
 vi.mock("openclaw/plugin-sdk/channel-targets", () => ({
@@ -229,6 +234,7 @@ describe("speech-core native voice-note routing", () => {
     clearRuntimeConfigSnapshot();
     synthesizeMock.mockClear();
     prepareSynthesisMock.mockClear();
+    execFileMock.mockReset();
     transcodeAudioBufferMock.mockClear();
     installSpeechProviders([createMockSpeechProvider()]);
   });
@@ -907,6 +913,142 @@ describe("speech-core native voice-note routing", () => {
       target: "audio-file",
       audioAsVoice: undefined,
     });
+  });
+
+  it("uses config maxTextLength for auto TTS when no short prefs limit is set", async () => {
+    const text = "long auto tts ".repeat(120).trim();
+    expect(text.length).toBeGreaterThan(1500);
+    expect(text.length).toBeLessThan(2000);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "mock",
+          prefsPath: "/tmp/openclaw-speech-core-auto-config-limit-test.json",
+          maxTextLength: 2000,
+        },
+      },
+    };
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload: { text },
+        cfg,
+        channel: "telegram",
+        kind: "final",
+      });
+
+      expect(synthesizeMock).toHaveBeenCalledOnce();
+      const request = requireFirstSynthesisRequest("auto config max length request");
+      expect(request.text).toBe(text);
+      expect(result.spokenText).toBe(text);
+      expect(result.ttsSupplement).toEqual({ spokenText: text });
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("chunks buffered synthesis above maxTextLength and stitches encoded audio with ffmpeg", async () => {
+    const requests: string[] = [];
+    const synthesize = vi.fn(async (request: SpeechSynthesisRequest) => {
+      requests.push(request.text);
+      return {
+        audioBuffer: Buffer.from(`[${request.text}]`),
+        fileExtension: ".mp3",
+        outputFormat: "mp3",
+        voiceCompatible: request.target === "voice-note",
+      };
+    });
+    installSpeechProviders([createMockSpeechProvider("mock", { synthesize })]);
+    execFileMock.mockImplementationOnce(
+      (
+        _file: string,
+        args: string[],
+        _options: unknown,
+        callback: (error: Error | null, stdout: string, stderr: string) => void,
+      ) => {
+        const outputPath = args.at(-1);
+        if (!outputPath) {
+          throw new Error("expected ffmpeg output path");
+        }
+        writeFileSync(outputPath, "stitched-mp3");
+        callback(null, "", "");
+      },
+    );
+
+    const result = await synthesizeSpeech({
+      text: "alpha beta gamma delta epsilon zeta",
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            provider: "mock",
+            prefsPath: "/tmp/openclaw-speech-core-chunked-synthesis-test.json",
+            maxTextLength: 12,
+          },
+        },
+      } as OpenClawConfig,
+      channel: "telegram",
+      disableFallback: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(requests).toEqual(["alpha beta", "gamma delta", "epsilon zeta"]);
+    expect(execFileMock).toHaveBeenCalledOnce();
+    const [command, args] = execFileMock.mock.calls[0] as [string, string[]];
+    expect(command).toBe("ffmpeg");
+    expect(args).toContain("-f");
+    expect(args).toContain("concat");
+    expect(args).toContain("-c");
+    expect(args).toContain("copy");
+    expect(result.audioBuffer?.toString("utf8")).toBe("stitched-mp3");
+    expect(result.fileExtension).toBe(".mp3");
+    expect(result.outputFormat).toBe("mp3");
+    expect(result.voiceCompatible).toBe(true);
+  });
+
+  it("reports a useful error when multi-chunk TTS cannot be stitched", async () => {
+    const synthesize = vi.fn(async (request: SpeechSynthesisRequest) => ({
+      audioBuffer: Buffer.from(`[${request.text}]`),
+      fileExtension: ".mp3",
+      outputFormat: "mp3",
+      voiceCompatible: request.target === "voice-note",
+    }));
+    installSpeechProviders([createMockSpeechProvider("mock", { synthesize })]);
+    execFileMock.mockImplementationOnce(
+      (
+        _file: string,
+        _args: string[],
+        _options: unknown,
+        callback: (error: Error | null, stdout: string, stderr: string) => void,
+      ) => {
+        callback(new Error("ffmpeg missing"), "", "");
+      },
+    );
+
+    const result = await synthesizeSpeech({
+      text: "alpha beta gamma delta epsilon zeta",
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            provider: "mock",
+            prefsPath: "/tmp/openclaw-speech-core-chunked-synthesis-ffmpeg-fail-test.json",
+            maxTextLength: 12,
+          },
+        },
+      } as OpenClawConfig,
+      channel: "telegram",
+      disableFallback: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("TTS conversion failed");
+    expect(result.error).toContain("TTS chunk stitching failed");
+    expect(result.error).toContain("ffmpeg");
   });
 
   it("synthesizes explicitly tagged short hidden TTS text", async () => {

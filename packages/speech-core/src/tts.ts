@@ -1,6 +1,8 @@
 // Speech Core module implements tts behavior.
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { resolveChannelTtsVoiceDelivery } from "openclaw/plugin-sdk/channel-targets";
 import type {
   OpenClawConfig,
@@ -32,7 +34,7 @@ import {
   normalizeOptionalLowercaseString,
   normalizeOptionalString,
 } from "openclaw/plugin-sdk/string-coerce-runtime";
-import { stripMarkdown } from "openclaw/plugin-sdk/text-chunking";
+import { chunkTextForOutbound, stripMarkdown } from "openclaw/plugin-sdk/text-chunking";
 import { resolveConfigDir, resolveUserPath } from "openclaw/plugin-sdk/text-utility-runtime";
 import {
   canonicalizeSpeechProviderId,
@@ -77,6 +79,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_TTS_MAX_LENGTH = 1500;
 const DEFAULT_TTS_SUMMARIZE = true;
 const DEFAULT_MAX_TEXT_LENGTH = 4096;
+const execFileAsync = promisify(execFile);
 
 function resolvePositiveTimeoutMs(timeoutMs: number | undefined): number | undefined {
   return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
@@ -212,6 +215,8 @@ type TtsStatusEntry = {
   latencyMs?: number;
   error?: string;
 };
+
+type PreparedSpeechSynthesis = Awaited<ReturnType<typeof prepareSpeechSynthesis>>;
 
 let lastTtsAttempt: TtsStatusEntry | undefined;
 
@@ -704,7 +709,7 @@ export function buildTtsSystemPromptHint(
   }
   const configForTest = resolveTtsConfig(cfg, agentId);
   const persona = getTtsPersona(configForTest, prefsPath);
-  const maxLength = getTtsMaxLength(prefsPath);
+  const maxLength = resolveAutoTtsMaxLength(configForTest, prefsPath);
   const summarize = isSummarizationEnabled(prefsPath) ? "on" : "off";
   const autoHint =
     autoMode === "inbound"
@@ -916,6 +921,17 @@ export function resolveExplicitTtsOverrides(params: {
 export function getTtsMaxLength(prefsPath: string): number {
   const prefs = readPrefs(prefsPath);
   return prefs.tts?.maxLength ?? DEFAULT_TTS_MAX_LENGTH;
+}
+
+function getConfiguredTtsMaxLength(prefsPath: string): number | undefined {
+  const maxLength = readPrefs(prefsPath).tts?.maxLength;
+  return typeof maxLength === "number" && Number.isSafeInteger(maxLength) && maxLength > 0
+    ? maxLength
+    : undefined;
+}
+
+function resolveAutoTtsMaxLength(config: ResolvedTtsConfig, prefsPath: string): number {
+  return getConfiguredTtsMaxLength(prefsPath) ?? config.maxTextLength;
 }
 
 export function setTtsMaxLength(prefsPath: string, maxLength: number): void {
@@ -1236,6 +1252,7 @@ function resolveTtsRequestSetup(params: {
   agentId?: string;
   channelId?: string;
   accountId?: string;
+  allowLongTextChunking?: boolean;
 }):
   | {
       cfg: OpenClawConfig;
@@ -1253,7 +1270,7 @@ function resolveTtsRequestSetup(params: {
     accountId: params.accountId,
   });
   const prefsPath = params.prefsPath ?? resolveTtsPrefsPath(config);
-  if (params.text.length > config.maxTextLength) {
+  if (!params.allowLongTextChunking && params.text.length > config.maxTextLength) {
     return {
       error: `Text too long (${params.text.length} chars, max ${config.maxTextLength})`,
     };
@@ -1303,6 +1320,141 @@ function resolveTtsResultVoice(
     readTtsResultString(providerConfig.voiceName) ??
     readTtsResultString(providerConfig.voice)
   );
+}
+
+function chunkTtsText(text: string, maxTextLength: number): string[] {
+  const limit = Number.isSafeInteger(maxTextLength) && maxTextLength > 0 ? maxTextLength : 1;
+  return chunkTextForOutbound(text, limit).filter((chunk) => chunk.trim().length > 0);
+}
+
+function requireConsistentChunkAudio(params: {
+  first: NonNullable<Awaited<ReturnType<SpeechProviderPlugin["synthesize"]>>>;
+  next: NonNullable<Awaited<ReturnType<SpeechProviderPlugin["synthesize"]>>>;
+  provider: string;
+}): void {
+  if (params.first.fileExtension !== params.next.fileExtension) {
+    throw new Error(
+      `${params.provider} returned mixed TTS chunk extensions (${params.first.fileExtension}, ${params.next.fileExtension})`,
+    );
+  }
+  if ((params.first.outputFormat ?? "") !== (params.next.outputFormat ?? "")) {
+    throw new Error(
+      `${params.provider} returned mixed TTS chunk formats (${params.first.outputFormat ?? "unknown"}, ${params.next.outputFormat ?? "unknown"})`,
+    );
+  }
+}
+
+function escapeFfmpegConcatPath(filePath: string): string {
+  return filePath.replaceAll("'", "'\\''");
+}
+
+async function stitchTtsChunkAudio(params: {
+  providerId: string;
+  chunks: Buffer[];
+  fileExtension: string;
+  timeoutMs: number;
+}): Promise<Buffer> {
+  const extension = params.fileExtension.startsWith(".")
+    ? params.fileExtension
+    : `.${params.fileExtension}`;
+  const temp = tempWorkspaceSync({
+    rootDir: resolvePreferredOpenClawTmpDir(),
+    prefix: "tts-stitch-",
+  });
+  scheduleCleanup(temp.dir);
+
+  const inputPaths = params.chunks.map((buffer, index) =>
+    temp.write(`chunk-${String(index).padStart(4, "0")}${extension}`, buffer),
+  );
+  const concatList = inputPaths.map((filePath) => `file '${escapeFfmpegConcatPath(filePath)}'`);
+  const listPath = temp.write("chunks.txt", `${concatList.join("\n")}\n`);
+  const outputPath = path.join(temp.dir, `stitched${extension}`);
+
+  try {
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        listPath,
+        "-c",
+        "copy",
+        outputPath,
+      ],
+      {
+        timeout: params.timeoutMs,
+      },
+    );
+  } catch (err) {
+    throw new Error(
+      `${params.providerId} TTS chunk stitching failed; install/repair ffmpeg or reduce TTS text length: ${formatErrorMessage(err)}`,
+    );
+  }
+
+  return readFileSync(outputPath);
+}
+
+async function synthesizePreparedSpeechChunks(params: {
+  providerId: string;
+  provider: NonNullable<ReturnType<typeof getSpeechProvider>>;
+  prepared: PreparedSpeechSynthesis;
+  cfg: OpenClawConfig;
+  target: "audio-file" | "voice-note";
+  timeoutMs: number;
+  maxTextLength: number;
+}): Promise<NonNullable<Awaited<ReturnType<SpeechProviderPlugin["synthesize"]>>>> {
+  const chunks = chunkTtsText(params.prepared.text, params.maxTextLength);
+  if (chunks.length <= 1) {
+    return await params.provider.synthesize({
+      text: params.prepared.text,
+      cfg: params.cfg,
+      providerConfig: params.prepared.providerConfig,
+      target: params.target,
+      providerOverrides: params.prepared.providerOverrides,
+      timeoutMs: params.timeoutMs,
+    });
+  }
+
+  const buffers: Buffer[] = [];
+  let first: NonNullable<Awaited<ReturnType<SpeechProviderPlugin["synthesize"]>>> | undefined;
+  let voiceCompatible = true;
+  for (const chunk of chunks) {
+    const next = await params.provider.synthesize({
+      text: chunk,
+      cfg: params.cfg,
+      providerConfig: params.prepared.providerConfig,
+      target: params.target,
+      providerOverrides: params.prepared.providerOverrides,
+      timeoutMs: params.timeoutMs,
+    });
+    if (first) {
+      requireConsistentChunkAudio({ first, next, provider: params.providerId });
+    } else {
+      first = next;
+    }
+    voiceCompatible = voiceCompatible && next.voiceCompatible === true;
+    buffers.push(next.audioBuffer);
+  }
+
+  if (!first || buffers.length === 0) {
+    throw new Error(`${params.providerId} produced no TTS chunks`);
+  }
+  return {
+    ...first,
+    audioBuffer: await stitchTtsChunkAudio({
+      providerId: params.providerId,
+      chunks: buffers,
+      fileExtension: first.fileExtension,
+      timeoutMs: params.timeoutMs,
+    }),
+    voiceCompatible,
+  };
 }
 
 export async function textToSpeech(params: {
@@ -1437,6 +1589,7 @@ export async function synthesizeSpeech(params: {
     agentId: params.agentId,
     channelId: params.channel,
     accountId: params.accountId,
+    allowLongTextChunking: true,
   });
   if ("error" in setup) {
     return { success: false, error: setup.error };
@@ -1500,13 +1653,14 @@ export async function synthesizeSpeech(params: {
         target,
         timeoutMs,
       });
-      const synthesis = await resolvedProvider.provider.synthesize({
-        text: prepared.text,
+      const synthesis = await synthesizePreparedSpeechChunks({
+        providerId: provider,
+        provider: resolvedProvider.provider,
+        prepared,
         cfg,
-        providerConfig: prepared.providerConfig,
         target,
-        providerOverrides: prepared.providerOverrides,
         timeoutMs,
+        maxTextLength: config.maxTextLength,
       });
       const latencyMs = Date.now() - providerStart;
       attempts.push({
@@ -2019,7 +2173,7 @@ export async function maybeApplyTtsToPayload(params: {
     return nextPayload;
   }
 
-  const maxLength = getTtsMaxLength(prefsPath);
+  const maxLength = resolveAutoTtsMaxLength(config, prefsPath);
   let textForAudio = ttsText.trim();
   let wasSummarized = false;
 
