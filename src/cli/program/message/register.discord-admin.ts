@@ -59,6 +59,110 @@ export function registerMessageDiscordAdminCommands(message: Command, helpers: M
       await helpers.runMessageAction("channel-list", opts);
     });
 
+  helpers
+    .withMessageBase(
+      channel
+        .command("create")
+        .description("Create a channel")
+        .requiredOption("--guild-id <id>", "Guild id")
+        .requiredOption("--name <name>", "Channel name"),
+    )
+    .option("--channel-type <n>", "Discord channel type")
+    .option("--type <n>", "Discord channel type")
+    .option("--parent-id <id>", "Parent category id")
+    .option("--topic <text>", "Channel topic")
+    .option("--position <n>", "Channel position")
+    .option("--nsfw", "Mark channel NSFW")
+    .action(async (opts) => {
+      await helpers.runMessageAction("channel-create", opts);
+    });
+
+  helpers
+    .withMessageBase(
+      channel
+        .command("edit")
+        .description("Edit a channel")
+        .requiredOption("--channel-id <id>", "Channel id"),
+    )
+    .option("--name <name>", "Channel name")
+    .option("--topic <text>", "Channel topic")
+    .option("--position <n>", "Channel position")
+    .option("--parent-id <id>", "Parent category id")
+    .option("--clear-parent", "Move the channel out of its parent category")
+    .option("--nsfw", "Mark channel NSFW")
+    .option("--rate-limit-per-user <seconds>", "Slowmode seconds")
+    .option("--archived", "Archive a thread")
+    .option("--locked", "Lock a thread")
+    .option("--auto-archive-duration <minutes>", "Thread auto-archive duration")
+    .option("--available-tags <json>", "Forum/media available tags JSON")
+    .action(async (opts) => {
+      await helpers.runMessageAction("channel-edit", opts);
+    });
+
+  helpers
+    .withMessageBase(
+      channel
+        .command("delete")
+        .description("Delete a channel")
+        .requiredOption("--channel-id <id>", "Channel id"),
+    )
+    .action(async (opts) => {
+      await helpers.runMessageAction("channel-delete", opts);
+    });
+
+  helpers
+    .withMessageBase(
+      channel
+        .command("move")
+        .description("Move a channel")
+        .requiredOption("--guild-id <id>", "Guild id")
+        .requiredOption("--channel-id <id>", "Channel id"),
+    )
+    .option("--parent-id <id>", "Parent category id")
+    .option("--clear-parent", "Move the channel out of its parent category")
+    .option("--position <n>", "Channel position")
+    .action(async (opts) => {
+      await helpers.runMessageAction("channel-move", opts);
+    });
+
+  const category = message.command("category").description("Category actions");
+  helpers
+    .withMessageBase(
+      category
+        .command("create")
+        .description("Create a category")
+        .requiredOption("--guild-id <id>", "Guild id")
+        .requiredOption("--name <name>", "Category name"),
+    )
+    .option("--position <n>", "Category position")
+    .action(async (opts) => {
+      await helpers.runMessageAction("category-create", opts);
+    });
+
+  helpers
+    .withMessageBase(
+      category
+        .command("edit")
+        .description("Edit a category")
+        .requiredOption("--category-id <id>", "Category id"),
+    )
+    .option("--name <name>", "Category name")
+    .option("--position <n>", "Category position")
+    .action(async (opts) => {
+      await helpers.runMessageAction("category-edit", opts);
+    });
+
+  helpers
+    .withMessageBase(
+      category
+        .command("delete")
+        .description("Delete a category")
+        .requiredOption("--category-id <id>", "Category id"),
+    )
+    .action(async (opts) => {
+      await helpers.runMessageAction("category-delete", opts);
+    });
+
   const member = message.command("member").description("Member actions");
   helpers
     .withMessageBase(
