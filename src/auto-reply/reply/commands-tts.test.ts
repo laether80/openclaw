@@ -380,6 +380,61 @@ describe("handleTtsCommands status fallback reporting", () => {
     expect(sessionEntry.lastTtsReadLatestAt).toBeGreaterThanOrEqual(beforeTtsRead);
   });
 
+  it("accepts exact readback aliases for the latest assistant reply", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tts-alias-"));
+    const sessionFile = path.join(tempDir, "session.jsonl");
+    fs.writeFileSync(
+      sessionFile,
+      [
+        JSON.stringify({ type: "session", id: "s1" }),
+        JSON.stringify({
+          type: "message",
+          message: { role: "assistant", content: [{ type: "text", text: "alias reply" }] },
+        }),
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    ttsMocks.textToSpeech.mockResolvedValue({
+      success: true,
+      audioPath: "/tmp/latest.ogg",
+      provider: PRIMARY_TTS_PROVIDER,
+      voiceCompatible: true,
+    });
+    const sessionEntry: SessionEntry = { sessionId: "s1", updatedAt: 1, sessionFile };
+    const sessionStore = { "session-key": sessionEntry };
+
+    for (const command of [
+      "read",
+      "read please",
+      "talk",
+      "talk please",
+      "read that",
+      "read that please",
+      "read last",
+      "read latest",
+      "Read That",
+      "read that!",
+      "read please...",
+      "TTS latest",
+      "tts last",
+      "/tts last",
+    ]) {
+      sessionEntry.lastTtsReadLatestHash = undefined;
+      sessionEntry.lastTtsReadLatestAt = undefined;
+      ttsMocks.textToSpeech.mockClear();
+
+      const result = await handleTtsCommands(
+        buildTtsParams(command, {}, undefined, { sessionEntry, sessionStore }),
+        true,
+      );
+
+      const reply = expectReply(result);
+      expect(reply.mediaUrl).toBe("/tmp/latest.ogg");
+      expect(reply.spokenText).toBe("alias reply");
+      expect(ttsMocks.textToSpeech).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("does not resend /tts latest for the same assistant reply", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tts-latest-"));
     const sessionFile = path.join(tempDir, "session.jsonl");

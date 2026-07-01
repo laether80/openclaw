@@ -48,6 +48,26 @@ const mocks = vi.hoisted(() => ({
   ]),
   resolveReplyDirectives: vi.fn(),
 }));
+const ttsMocks = vi.hoisted(() => ({
+  getResolvedSpeechProviderConfig: vi.fn(),
+  getLastTtsAttempt: vi.fn(),
+  getTtsMaxLength: vi.fn(() => 1500),
+  getTtsPersona: vi.fn(),
+  getTtsProvider: vi.fn(() => "elevenlabs"),
+  isSummarizationEnabled: vi.fn(() => true),
+  isTtsEnabled: vi.fn(() => true),
+  isTtsProviderConfigured: vi.fn(() => true),
+  listTtsPersonas: vi.fn(() => []),
+  resolveTtsConfig: vi.fn(() => ({})),
+  resolveTtsPrefsPath: vi.fn(() => "/tmp/openclaw-tts-prefs.json"),
+  setLastTtsAttempt: vi.fn(),
+  setSummarizationEnabled: vi.fn(),
+  setTtsEnabled: vi.fn(),
+  setTtsMaxLength: vi.fn(),
+  setTtsPersona: vi.fn(),
+  setTtsProvider: vi.fn(),
+  textToSpeech: vi.fn(),
+}));
 
 vi.mock("../../agents/model-catalog.js", async () => {
   const actual = await vi.importActual<typeof import("../../agents/model-catalog.js")>(
@@ -58,6 +78,7 @@ vi.mock("../../agents/model-catalog.js", async () => {
     loadModelCatalog: mocks.loadModelCatalog,
   };
 });
+vi.mock("../../tts/tts.js", () => ttsMocks);
 
 vi.mock("../../agents/workspace.js", () => ({
   DEFAULT_AGENT_WORKSPACE_DIR: "/tmp/openclaw-workspace",
@@ -160,6 +181,16 @@ describe("getReplyFromConfig fast test bootstrap", () => {
     mocks.resolveReplyDirectives.mockResolvedValue({ kind: "reply", reply: { text: "ok" } });
     vi.mocked(runPreparedReplyMock).mockResolvedValue({ text: "ok" });
     mocks.initSessionState.mockResolvedValue(createGetReplySessionState());
+    ttsMocks.resolveTtsConfig.mockReturnValue({});
+    ttsMocks.resolveTtsPrefsPath.mockReturnValue("/tmp/openclaw-tts-prefs.json");
+    ttsMocks.textToSpeech.mockReset();
+    ttsMocks.textToSpeech.mockResolvedValue({
+      success: true,
+      audioPath: "/tmp/native-latest.ogg",
+      provider: "elevenlabs",
+      voiceCompatible: true,
+    });
+    ttsMocks.setLastTtsAttempt.mockReset();
   });
 
   afterEach(() => {
@@ -511,6 +542,79 @@ describe("getReplyFromConfig fast test bootstrap", () => {
     expect(reply.text).toContain("Think: xhigh");
     expect(getReplyPayloadMetadata(reply)?.deliverDespiteSourceReplySuppression).toBe(true);
     expect(mocks.loadModelCatalog).not.toHaveBeenCalled();
+    expect(mocks.ensureAgentWorkspace).not.toHaveBeenCalled();
+    expect(mocks.initSessionState).not.toHaveBeenCalled();
+    expect(mocks.resolveReplyDirectives).not.toHaveBeenCalled();
+    expect(vi.mocked(runPreparedReplyMock)).not.toHaveBeenCalled();
+  });
+
+  it("reads the target chat transcript for native /tts latest", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-native-tts-latest-"));
+    const storePath = path.join(home, "sessions.json");
+    const sessionFile = path.join(home, "target-session.jsonl");
+    const targetSessionKey = "agent:main:telegram:123";
+    await fs.writeFile(
+      sessionFile,
+      [
+        JSON.stringify({ type: "session", id: "existing-telegram-session" }),
+        JSON.stringify({
+          type: "message",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "read this Telegram reply" }],
+          },
+        }),
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    await seedFastPathSessionStore(storePath, {
+      [targetSessionKey]: {
+        sessionId: "existing-telegram-session",
+        sessionFile,
+        updatedAt: 1,
+      },
+    });
+    const cfg = markCompleteReplyConfig({
+      agents: {
+        defaults: {
+          model: "openai/gpt-5.5",
+          workspace: path.join(home, "workspace"),
+        },
+      },
+      session: { store: storePath },
+    } as OpenClawConfig);
+
+    const reply = await getReplyFromConfig(
+      buildGetReplyCtx({
+        Body: "/tts latest",
+        BodyForAgent: "/tts latest",
+        RawBody: "/tts latest",
+        CommandBody: "/tts latest",
+        CommandSource: "native",
+        CommandAuthorized: true,
+        SessionKey: "telegram:slash:123",
+        CommandTargetSessionKey: targetSessionKey,
+      }),
+      undefined,
+      cfg,
+    );
+
+    expect(Array.isArray(reply)).toBe(false);
+    if (!reply || Array.isArray(reply)) {
+      throw new Error("expected single reply payload");
+    }
+    expect(reply.mediaUrl).toBe("/tmp/native-latest.ogg");
+    expect(reply.audioAsVoice).toBe(true);
+    expect(reply.spokenText).toBe("read this Telegram reply");
+    expect(ttsMocks.textToSpeech).toHaveBeenCalledTimes(1);
+    expect(ttsMocks.textToSpeech.mock.calls[0]?.[0]).toMatchObject({
+      text: "read this Telegram reply",
+      channel: "telegram",
+      agentId: "main",
+    });
+    const stored = readFastPathSessionEntry(storePath, targetSessionKey);
+    expect(stored.lastTtsReadLatestHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(typeof stored.lastTtsReadLatestAt).toBe("number");
     expect(mocks.ensureAgentWorkspace).not.toHaveBeenCalled();
     expect(mocks.initSessionState).not.toHaveBeenCalled();
     expect(mocks.resolveReplyDirectives).not.toHaveBeenCalled();

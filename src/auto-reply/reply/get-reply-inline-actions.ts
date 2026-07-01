@@ -38,6 +38,7 @@ import { extractExplicitGroupId } from "./group-id.js";
 import { stripMentions, stripStructuralPrefixes } from "./mentions.js";
 import type { createModelSelectionState } from "./model-selection.js";
 import { extractInlineSimpleCommand } from "./reply-inline.js";
+import { isTtsReadLatestAliasText } from "./tts-readback-aliases.js";
 import type { TypingController } from "./typing.js";
 
 type SkillCommandsRuntime = typeof import("../../skills/discovery/chat-commands.runtime.js");
@@ -570,7 +571,8 @@ export async function handleInlineActions(params: {
     inlineCommand !== null ||
     directiveAck !== undefined ||
     inlineStatusRequested ||
-    command.commandBodyNormalized.trim().startsWith("/");
+    command.commandBodyNormalized.trim().startsWith("/") ||
+    isTtsReadLatestAliasText(command.commandBodyNormalized);
   if (!shouldRunCommandHandlers) {
     return {
       kind: "continue",

@@ -449,6 +449,26 @@ describe("commands registry", () => {
     expect(modeArg.choices).toEqual(["status", "on", "off", "default"]);
   });
 
+  it("keeps TTS native action choices aligned with readback handlers", () => {
+    const tts = requireChatCommand("tts");
+
+    const actionArg = requireCommandArg(tts, "action");
+    expect(actionArg.choices).toEqual([
+      { value: "on", label: "On" },
+      { value: "off", label: "Off" },
+      { value: "status", label: "Status" },
+      { value: "latest", label: "Latest" },
+      { value: "last", label: "Last" },
+      { value: "provider", label: "Provider" },
+      { value: "persona", label: "Persona" },
+      { value: "limit", label: "Limit" },
+      { value: "summary", label: "Summary" },
+      { value: "audio", label: "Audio" },
+      { value: "chat", label: "Chat" },
+      { value: "help", label: "Help" },
+    ]);
+  });
+
   it("detects known text commands", () => {
     const detection = getCommandDetection();
     expect(detection.exact.has("/commands")).toBe(true);

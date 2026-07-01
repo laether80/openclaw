@@ -35,6 +35,7 @@ import { isSilentReplyPayloadText } from "../tokens.js";
 import type { ReplyPayload } from "../types.js";
 import { persistSessionEntry } from "./commands-session-store.js";
 import type { CommandHandler } from "./commands-types.js";
+import { isTtsReadLatestAliasText } from "./tts-readback-aliases.js";
 
 type ParsedTtsCommand = {
   action: string;
@@ -46,6 +47,10 @@ type TtsAttemptDetail = NonNullable<
 >[number];
 
 function parseTtsCommand(normalized: string): ParsedTtsCommand | null {
+  if (isTtsReadLatestAliasText(normalized)) {
+    return { action: "latest", args: "" };
+  }
+
   // Accept `/tts` and `/tts <action> [args]` as a single control surface.
   if (normalized === "/tts") {
     return { action: "status", args: "" };
@@ -246,6 +251,7 @@ export const handleTtsCommands: CommandHandler = async (params, allowTextCommand
 
   if (
     action === "latest" ||
+    action === "last" ||
     (action === "read" && normalizeOptionalLowercaseString(args) === "latest")
   ) {
     if (!params.sessionEntry || !params.sessionStore || !params.sessionKey) {

@@ -369,10 +369,14 @@ export function buildBuiltinChatCommands(
             { value: "on", label: "On" },
             { value: "off", label: "Off" },
             { value: "status", label: "Status" },
+            { value: "latest", label: "Latest" },
+            { value: "last", label: "Last" },
             { value: "provider", label: "Provider" },
+            { value: "persona", label: "Persona" },
             { value: "limit", label: "Limit" },
             { value: "summary", label: "Summary" },
             { value: "audio", label: "Audio" },
+            { value: "chat", label: "Chat" },
             { value: "help", label: "Help" },
           ],
         },
@@ -390,10 +394,14 @@ export function buildBuiltinChatCommands(
           "• On – Enable TTS for responses\n" +
           "• Off – Disable TTS\n" +
           "• Status – Show current settings\n" +
+          "• Latest – Read the latest assistant reply\n" +
+          "• Last – Read the latest assistant reply\n" +
           "• Provider – Show or set the voice provider\n" +
+          "• Persona – Show or set the voice persona\n" +
           "• Limit – Set max characters for TTS\n" +
           "• Summary – Toggle AI summary for long texts\n" +
           "• Audio – Generate TTS from custom text\n" +
+          "• Chat – Set this chat's TTS override\n" +
           "• Help – Show usage guide",
       },
     }),

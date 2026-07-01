@@ -1115,6 +1115,10 @@ describe("control command parsing", () => {
     expect(hasControlCommand("/STATUS plugins")).toBe(true);
     expect(hasControlCommand("status")).toBe(false);
     expect(hasControlCommand("usage")).toBe(false);
+    expect(hasControlCommand("read that")).toBe(true);
+    expect(hasControlCommand("Read Please")).toBe(true);
+    expect(hasControlCommand("read that!")).toBe(true);
+    expect(hasControlCommand("read please...")).toBe(true);
 
     for (const command of listChatCommands()) {
       for (const alias of command.textAliases) {

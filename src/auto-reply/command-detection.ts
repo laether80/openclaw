@@ -9,6 +9,7 @@ import { normalizeCommandBody } from "./commands-registry-normalize.js";
 import type { CommandNormalizeOptions } from "./commands-registry.types.js";
 import { isAbortTrigger } from "./reply/abort-primitives.js";
 import { stripInboundMetadata } from "./reply/strip-inbound-meta.js";
+import { isTtsReadLatestAliasText } from "./reply/tts-readback-aliases.js";
 
 /** Returns true when text starts with a configured control command alias. */
 export function hasControlCommand(
@@ -30,6 +31,9 @@ export function hasControlCommand(
   const normalizedBody = normalizeCommandBody(stripped, options);
   if (!normalizedBody) {
     return false;
+  }
+  if (isTtsReadLatestAliasText(normalizedBody)) {
+    return true;
   }
   const lowered = normalizeLowercaseStringOrEmpty(normalizedBody);
   const commands = cfg ? listChatCommandsForConfig(cfg) : listChatCommands();
